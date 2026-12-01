@@ -206,6 +206,11 @@ def time_folds(df, time_col, cutoffs, valid_span, label_known_col=None, gap="0h"
   detected, lead time before the event, and false alarms per entity per period.
 - **Post-event rows.** Decide whether rows during and right after a failure (repair,
   restart) are excluded; they often contain trivially predictable or mislabeled samples.
+- **Controlled processes.** When a controller (PLC, DCS, another model) acts because the
+  measured variable moved, its future actions leak the target and its past actions are
+  confounded with it: a model can be accurate and still learn an action effect that is zero or
+  backwards. Before using such a model to choose actions, follow the `process-control-ml`
+  skill ([closed-loop history](../../process-control-ml/references/CLOSED_LOOP.md)).
 
 ## 7. Holdout discipline
 

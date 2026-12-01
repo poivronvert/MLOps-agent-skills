@@ -38,7 +38,8 @@ Pick per request; the entrypoint is a starting point, not a limit.
 
 To use the entrypoint, resolve `scripts/run.py` beside this `SKILL.md` and run it by absolute
 path from the user's working directory; `run.py train --describe-builtins` lists exactly what it
-implements. It needs uv 0.11.6 or newer and creates its own locked environment. Read
+implements. It needs uv 0.11.6 or newer and creates its own locked environment, with MLflow
+usage telemetry off unless `MLFLOW_DISABLE_TELEMETRY` is set otherwise. Read
 [Built-in training entrypoint](references/AGENT_TRAINING.md) for intake, configuration,
 outputs, tracking and how to extend it.
 
@@ -406,4 +407,4 @@ feature availability, label maturity and leakage checks.
 ## Related skills
 
 **Upstream:** `feature-engineering` / `feature-store` (training-ready data) · **Downstream:** `model-registry` — when available and registry publication is requested, read its installed `references/ARTIFACT_CONTRACT.md`.
-**See also:** `ml-experiment-tracking` runs in parallel with every training job · `ml-cost-optimization` for GPU choice, spot, and mixed precision · retraining triggers arrive from `model-drift-detection`
+**See also:** `ml-experiment-tracking` runs in parallel with every training job · `ml-cost-optimization` for GPU choice, spot, and mixed precision · retraining triggers arrive from `model-drift-detection` · `process-control-ml` when a controller acts on the predicted variable

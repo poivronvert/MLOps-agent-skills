@@ -81,6 +81,9 @@ def main():
     env["UV_PROJECT_ENVIRONMENT"] = str((cache / "agent-mlops/envs" / key).resolve())
     env["UV_BIN"] = str(uv)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # Training data is often confidential: no MLflow usage telemetry unless the user opts in.
+    env.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
+    env.setdefault("DO_NOT_TRACK", "true")
     for variable in [
         "PYTHONPATH",
         "PYTHONHOME",
