@@ -72,10 +72,12 @@ the decision config):
   has never seen it and cannot steer there; `make_config` refuses it. A value no unit in the data ever reached is a reason to ask
   where it is measured (people misremember setpoints), not something to model.
 - **Target inside the range but away from where the controller ran**: recommendations will differ
-  from the controller's habit by design. In the original project a provisional target of 7.0 sat
-  above the PLC's real operating point (median 6.5, below 6.5 about half the time), and the model
-  recommended about three times the base the PLC used. Show this to the user and confirm the
-  target before reading the replay as a model problem.
+  from the controller's habit by design. Show the gap to the user and confirm the target. In the
+  original project a provisional target of 7.0 sat above the PLC's operating point (median 6.5 in
+  one period), which made the gap a tempting explanation for recommending about three times the
+  base actually used; split by control mode, the ratio was largest where the variable already sat
+  closest to the target, so the gap did not explain it. Check an explanation per mode before
+  repeating it.
 
 ### 2. Diagnose the history before modelling
 
@@ -162,9 +164,9 @@ control mode. It **cannot** show that following the recommendation is better: th
 values followed the recorded actions. Report also that the fallback share is a lower bound when
 the dataset already dropped steps with an invalid current value.
 
-Red flags to report, not to tune away: recommended totals several times the actual (first check
-the target against the operating point from step 1; otherwise the learned effect is probably too
-small, so the search runs to the cap), a habit table built from a period
+Red flags to report, not to tune away: recommended totals several times the actual (compare the
+target with the operating point from step 1 per control mode; a learned effect that is too small
+also makes the search run to the cap), a habit table built from a period
 whose controller behaved differently from the test period, and high fallback in one mode.
 
 ### 9. Package and check it reloads
