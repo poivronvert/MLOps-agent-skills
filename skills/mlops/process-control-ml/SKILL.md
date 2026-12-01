@@ -3,10 +3,11 @@ name: process-control-ml
 description: >
   Build ML for industrial process control from historian data, where an existing controller
   (PLC, DCS, rule or AI system) acts because the measured variable moved: pH dosing,
-  temperature, level, pressure, chemical feed. Covers diagnosing closed-loop data (who was in
-  control, actuator encoding, pulse dosing, frozen sensors), point-in-time datasets that exclude
-  future actions, predicting the variable a few minutes ahead against a persistence baseline,
-  monotone action constraints, checking the learned action effect and direction, choosing
+  temperature, level, pressure, chemical feed. Covers agreeing targets and limits with the user
+  and checking them against where the controller actually ran, diagnosing closed-loop data
+  (who was in control, actuator encoding, pulse dosing, frozen sensors), point-in-time datasets
+  that exclude future actions, predicting the variable a few minutes ahead against a
+  persistence baseline, monotone action constraints, checking the learned action effect and direction, choosing
   between model inversion and the controller's own habit table, hard safety limits with
   fallback to the existing controller, offline replay and its limits, and packaging the
   decision as an MLflow pyfunc with live-feature consistency and clean-interpreter reload
@@ -47,7 +48,36 @@ the PLC, valve minimum on-times and communication loss are the site's job.
 
 ## Step-by-Step Instructions
 
-### 1. Diagnose the history before modelling
+### 1. Agree the settings with the user before building
+
+Ask these in one go, before any modelling. They are the site's decisions: do not infer them
+from history or fill them with plausible defaults.
+
+- **Target and acceptable band per unit, and where it is measured** (the unit's own probe or the
+  outlet). Units in one plant run at very different setpoints; one band for all is wrong.
+- **Hard limits on the action**: maximum per step, equipment limits (pump capacity, valve
+  minimum on-time), reagent limits. The training P95 cap (step 7) is a default under these, not a
+  replacement for them.
+- **Which units are in scope** and what the site does when the model hands control back.
+
+Decide these yourself and tell the user: horizon and decision step (match the existing system if
+there is one), fallback rules, learner and thresholds.
+
+Then hold the agreed values against history (`control_decide.operating_point()`; also stored in
+the decision config):
+
+- Where the existing controller kept the variable (P5 / median / P95), the share of time inside
+  the agreed band, and the value at which each action usually ran.
+- **Target outside the range the unit ran in** (all training rows, any controller): the model
+  has never seen it and cannot steer there; `make_config` refuses it. A value no unit in the data ever reached is a reason to ask
+  where it is measured (people misremember setpoints), not something to model.
+- **Target inside the range but away from where the controller ran**: recommendations will differ
+  from the controller's habit by design. In the original project a provisional target of 7.0 sat
+  above the PLC's real operating point (median 6.5, below 6.5 about half the time), and the model
+  recommended about three times the base the PLC used. Show this to the user and confirm the
+  target before reading the replay as a model problem.
+
+### 2. Diagnose the history before modelling
 
 Do these first; every one changed a decision in the original project.
 
@@ -65,7 +95,7 @@ Do these first; every one changed a decision in the original project.
 - **The existing system's own target definition.** If you compare with an existing model, check
   how its "measured after" value is defined; it may not match yours.
 
-### 2. Build a point-in-time dataset
+### 3. Build a point-in-time dataset
 
 - One row per decision step. Features use only data at or before the decision time.
 - **Never use future actions as features.** The controller's next action reacts to the next
@@ -75,7 +105,7 @@ Do these first; every one changed a decision in the original project.
 - Split by date: train, validation, test. Use the model-training skill's
   `check_split_leakage.py` with a label window equal to the horizon plus one step.
 
-### 3. Train with physics on the action features
+### 4. Train with physics on the action features
 
 - Use a learner that takes monotone constraints (LightGBM, XGBoost). Constrain every
   action-derived feature (current step, lags, rolling sums) to its known direction:
@@ -86,7 +116,7 @@ Do these first; every one changed a decision in the original project.
   absolute error difference); "beats persistence" means the interval's upper bound is below 0.
   Report per control mode as well: a model can beat persistence overall and lose in AI minutes.
 
-### 4. Check the learned control behaviour
+### 5. Check the learned control behaviour
 
 ```bash
 python scripts/control_check.py --model model.joblib --train train.parquet \
@@ -99,7 +129,7 @@ agreement at action starts and stops. Too few events or rows gives **not judgeab
 result, not a failure to hide. Constraints guarantee the sign, not the size: an effect near zero
 passes the violation check and still cannot size an action.
 
-### 5. Choose how to turn the prediction into an action
+### 6. Choose how to turn the prediction into an action
 
 | What the check shows | Method in `control_decide.py` |
 |---|---|
@@ -112,11 +142,11 @@ python scripts/control_decide.py --model model.joblib --train train.parquet --te
     --out-config config.json --out-replay replay.json --by mode
 ```
 
-Agree targets and bands per unit with the site. Units in one plant can run at very different
-setpoints (one tank in the original project ran near pH 4); never apply one
-band to all of them from a spreadsheet.
+Use the targets and bands agreed in step 1, per unit. Units in one plant can run at very
+different setpoints (one tank in the original project ran near pH 4); never apply one band to
+all of them from a spreadsheet.
 
-### 6. Safety limits (built into `decide()`)
+### 7. Safety limits (built into `decide()`)
 
 See [references/SAFETY.md](references/SAFETY.md). In short: cap each action at the training P95,
 one action per step, fall back to the existing controller with a reason on any invalid or
@@ -124,7 +154,7 @@ unfamiliar input, never interpolate a habit table across missing bins, and refus
 adds acid at a lower pH than it adds base. Excluding odd periods from a table needs evidence
 (dates, what happened) written next to the exclusion.
 
-### 7. Replay offline, and say what it cannot show
+### 8. Replay offline, and say what it cannot show
 
 `replay()` compares each recommended action with what was actually done in the next step:
 mean action, share of steps with an action, action agreement, fallback share and reasons, per
@@ -132,11 +162,12 @@ control mode. It **cannot** show that following the recommendation is better: th
 values followed the recorded actions. Report also that the fallback share is a lower bound when
 the dataset already dropped steps with an invalid current value.
 
-Red flags to report, not to tune away: recommended totals several times the actual (the learned
-effect is probably too small, so the search runs to the cap), a habit table built from a period
+Red flags to report, not to tune away: recommended totals several times the actual (first check
+the target against the operating point from step 1; otherwise the learned effect is probably too
+small, so the search runs to the cap), a habit table built from a period
 whose controller behaved differently from the test period, and high fallback in one mode.
 
-### 8. Package and check it reloads
+### 9. Package and check it reloads
 
 - The live feature code must be the training feature code, called on a window of raw data.
   Check it with `control_package.consistency(rebuild, dataset, features)` on sampled rows; aim

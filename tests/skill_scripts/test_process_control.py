@@ -213,6 +213,36 @@ def test_config_requires_guarded_features_and_a_target_in_band():
         decide_mod.make_config(train, SPEC, FEATURES, "model", 8, [6.5, 7.5])
 
 
+def test_config_records_operating_point_and_refuses_a_target_outside_history():
+    train = frame()
+    train.loc[:49, "mode"], train.loc[:49, "ph"] = "ai", 10.0  # another controller, elsewhere
+    spec = SPEC | {"controller": {"column": "mode", "value": "plc"}}
+    cfg = decide_mod.make_config(train, spec, FEATURES, "model", 7.0, [6.5, 7.5])
+    plc = train[train["mode"] == "plc"]
+    op = cfg["operating_point"]
+    assert op["pv_p5_p50_p95"][1] == plc["ph"].median()
+    assert op["inside_band_share"] == plc["ph"].between(6.5, 7.5).mean()
+    assert op["action_at_median"]["base"] == plc.loc[plc["base"] > 0, "ph"].median()
+    assert "inside_band_share" not in decide_mod.operating_point(plc, spec)
+    with pytest.raises(ValueError, match="outside the range"):  # no step ever came near 9.15
+        decide_mod.make_config(plc, spec, FEATURES, "model", 9.15, [9.1, 9.2])
+    # the range check uses every training row (what the model saw), whichever controller ran
+    assert decide_mod.make_config(train, spec, FEATURES, "model", 9.15, [9.1, 9.2])["target"] == 9.15
+    with pytest.raises(ValueError, match="outside the range"):
+        decide_mod.make_config(train, spec, FEATURES, "model", 11.0, [10.5, 11.5])
+    json.dumps(cfg, allow_nan=False)
+
+
+def test_operating_point_without_controller_rows_or_valid_values():
+    train = frame()
+    none = decide_mod.operating_point(train, SPEC | {"controller": {"column": "mode", "value": "x"}})
+    assert none == {"pv_p5_p50_p95": None, "action_at_median": {}}
+    train.loc[train["acid"] > 0, "ph"] = np.nan  # acid only ever ran with an invalid pv
+    op = decide_mod.operating_point(train, SPEC, band=[6.5, 7.5])
+    assert "acid" not in op["action_at_median"] and "base" in op["action_at_median"]
+    json.dumps(op, allow_nan=False)
+
+
 def test_replay_compares_with_the_next_step_and_splits_groups():
     times = pd.date_range("2026-01-01", periods=6, freq="1min").delete(4)
     f = pd.DataFrame({"time": times, "base": [0.0, 3.0, 0.0, 2.0, 1.0], "acid": 0.0,

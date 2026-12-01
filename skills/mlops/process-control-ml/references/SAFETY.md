@@ -55,7 +55,8 @@ current value was invalid.
 - [ ] Decision config (caps, ranges, band or table, table exclusions) is logged with the model;
       the reasons for exclusions are in the report.
 - [ ] Habit actions rounded to the actuator's resolution (they are means, to 0.1).
-- [ ] Targets and bands confirmed per unit with the site, not inferred from history.
+- [ ] Targets, bands and action limits confirmed per unit with the site before building, not
+      inferred from history, and checked against `operating_point` in the config.
 - [ ] Report states: what replay cannot show, known red flags, per-mode results.
 - [ ] Site: wiring to the controller, valve minimum on-time for fractional actions, behaviour on
       communication loss, who can switch the model off.

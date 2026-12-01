@@ -26,6 +26,11 @@ spec.json is the control_check.py spec plus optional "guard": [input columns to 
 and, for "habit", optional "controller": {"column": "mode", "value": "plc"} and
 "exclude": [[start, end], ...] with a stated reason (time column: spec "time", default "time").
 Habit actions are training means rounded to 0.1; round them to the actuator's resolution.
+
+The config also records `operating_point`: where the existing controller kept the variable
+(P5/P50/P95, share inside the band) and the median value at which each action ran. Compare the
+agreed target with it before trusting a replay. A target outside the pv's guarded range (all
+training rows, any controller: what the model has seen and decide() accepts) is refused.
 """
 
 import argparse
@@ -57,12 +62,27 @@ def bin_center(values, width):
     return np.floor(np.asarray(values, float) / width) * width + width / 2
 
 
+def controller_rows(train, spec):
+    ctrl = spec.get("controller")
+    return train[train[ctrl["column"]] == ctrl["value"]] if ctrl else train
+
+
+def operating_point(train, spec, band=None):
+    """Where the existing controller kept the variable and where each action ran: the reference
+    to hold an agreed target against."""
+    rows = controller_rows(train, spec)
+    pv = rows[spec["pv"]].dropna()
+    acted = {a: rows.loc[rows[a] > 0, spec["pv"]].dropna() for a in spec["actions"]}
+    out = {"pv_p5_p50_p95": [float(v) for v in pv.quantile([0.05, 0.5, 0.95])] if len(pv) else None,
+           "action_at_median": {a: float(v.median()) for a, v in acted.items() if len(v)}}
+    if band is not None and len(pv):
+        out["inside_band_share"] = float(pv.between(*band).mean())
+    return out
+
+
 def habit_table(train, spec, width, min_rows=BIN_MIN_ROWS):
     """Mean action per bin of the process variable, one action per bin (the largest)."""
-    rows = train
-    ctrl = spec.get("controller")
-    if ctrl:
-        rows = rows[rows[ctrl["column"]] == ctrl["value"]]
+    rows = controller_rows(train, spec)
     time = spec.get("time", "time")
     if spec.get("exclude") and time not in rows:
         raise ValueError(f"exclusions need the time column {time!r}")
@@ -94,10 +114,17 @@ def make_config(train, spec, features, method, target=None, band=None, width=0.2
     cfg = {"method": method, "pv": spec["pv"], "features": list(features),
            "actions": {a: {"direction": s["direction"], "sums": s.get("sums", [])}
                        for a, s in spec["actions"].items()},
-           "caps": caps(train, spec), "ranges": input_ranges(train, guard)}
+           "caps": caps(train, spec), "ranges": input_ranges(train, guard),
+           "operating_point": operating_point(train, spec, band if method == "model" else None)}
     if method == "model":
         if target is None or band is None or not band[0] <= target <= band[1]:
             raise ValueError("method 'model' needs a target inside the band")
+        # all training rows, the same range decide() falls back on: what the model has seen
+        low, high = cfg["ranges"][spec["pv"]]
+        if not low <= target <= high:
+            raise ValueError(f"target {target} is outside the range the unit ran in "
+                             f"({low:.3g} to {high:.3g}): the model has not seen it and every "
+                             "step there would fall back; confirm where the target is measured")
         cfg.update(target=float(target), band=[float(band[0]), float(band[1])])
     elif method == "habit":
         cfg["table"] = habit_table(train, spec, width)
@@ -257,7 +284,8 @@ def main(argv=None):
             frame["time"] = pd.to_datetime(frame["time"])
     spec = json.loads(open(args.spec, encoding="utf-8").read())
     cfg = make_config(train, spec, features, args.method, args.target, args.band, args.bin_width)
-    open(args.out_config, "w", encoding="utf-8").write(json.dumps(cfg, indent=1))
+    open(args.out_config, "w", encoding="utf-8").write(json.dumps(cfg, indent=1, allow_nan=False))
+    print("existing controller:", json.dumps(cfg["operating_point"]), file=sys.stderr)
     decisions = decide(lambda f: model.predict(f[features]), test, cfg)
     result = replay(test, decisions, list(spec["actions"]), args.step, by=args.by)
     text = json.dumps(result, indent=1)
